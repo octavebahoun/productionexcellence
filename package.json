@@ -1,0 +1,47 @@
+{
+  "name": "studio",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint",
+    "ds:sync": "node scripts/extract-tokens.mjs",
+    "test:contracts": "node --experimental-strip-types scripts/test-validator.mjs",
+    "db:generate": "drizzle-kit generate",
+    "db:push": "drizzle-kit push",
+    "ds:check": "node scripts/check-ds-drift.mjs",
+    "test:templates": "node --experimental-strip-types scripts/test-templates.mjs",
+    "test": "pnpm test:contracts && pnpm test:templates && pnpm test:roundtrip && pnpm test:guards && pnpm test:fabric",
+    "test:roundtrip": "node --experimental-strip-types scripts/test-roundtrip.mjs",
+    "test:guards": "node --experimental-strip-types scripts/test-guards.mjs",
+    "test:fabric": "node --experimental-strip-types scripts/test-fabric-real.mjs",
+    "typecheck": "tsc --noEmit",
+    "doctor": "node scripts/doctor.mjs",
+    "test:db": "node --experimental-strip-types scripts/test-persistence.mjs"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1115.0",
+    "@aws-sdk/s3-request-presigner": "^3.1115.0",
+    "@neondatabase/serverless": "^1.1.0",
+    "drizzle-orm": "^0.45.2",
+    "fabric": "^7.4.0",
+    "next": "16.3.1",
+    "react": "19.2.8",
+    "react-dom": "19.2.8"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "dotenv": "^17.4.2",
+    "drizzle-kit": "^0.31.10",
+    "eslint": "^9",
+    "eslint-config-next": "16.3.1",
+    "tailwindcss": "^4",
+    "typescript": "^5"
+  },
+  "packageManager": "pnpm@10.34.5"
+}

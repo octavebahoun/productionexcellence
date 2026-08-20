@@ -1,0 +1,399 @@
+/**
+ * Habillage du studio.
+ *
+ * L'interface consomme les mêmes tokens que ce qu'elle produit : l'outil qui
+ * fait respecter Modernist est lui-même en Modernist. Aucune valeur n'est
+ * codée en dur là où une variable existe.
+ */
+
+.ed {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-body);
+}
+
+/* ---------- barre supérieure ---------- */
+
+.ed-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-6);
+  border-bottom: 2px solid var(--color-divider);
+  flex-shrink: 0;
+}
+
+.ed-brand {
+  font-family: var(--font-heading);
+  font-weight: var(--font-heading-weight);
+  font-size: 18px;
+  letter-spacing: -0.02em;
+}
+
+.ed-spacer { flex: 1; }
+
+.ed-dirty {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--color-accent-700);
+}
+
+.ed-select {
+  font-family: var(--font-body);
+  font-size: 13px;
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 2px solid var(--color-divider);
+  border-radius: var(--radius-md);
+}
+
+.ed-btn {
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+  /* Libellé fer à gauche, même dans un bouton large. */
+  text-align: left;
+  padding: var(--space-2) var(--space-4);
+  background: var(--color-accent);
+  color: var(--color-bg);
+  border: none;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+.ed-btn:hover:not(:disabled) { background: var(--color-accent-600); }
+.ed-btn:active:not(:disabled) { background: var(--color-accent-700); }
+.ed-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* ---------- corps ---------- */
+
+.ed-body {
+  display: grid;
+  grid-template-columns: 200px 1fr 320px;
+  flex: 1;
+  min-height: 0;
+}
+
+/* ---------- outils ---------- */
+
+.ed-tools {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-4);
+  border-right: 2px solid var(--color-divider);
+  overflow-y: auto;
+}
+
+.ed-kicker {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--color-neutral-600);
+  margin-top: var(--space-4);
+  margin-bottom: var(--space-1);
+}
+.ed-kicker:first-child { margin-top: 0; }
+
+.ed-tool {
+  font-family: var(--font-body);
+  font-size: 13px;
+  text-align: left;
+  padding: var(--space-2) var(--space-3);
+  background: transparent;
+  color: var(--color-text);
+  border: 2px solid var(--color-divider);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+.ed-tool:hover { background: var(--color-accent-100); border-color: var(--color-accent); }
+.ed-tool:active { background: var(--color-accent-200); }
+
+.ed-danger:hover { background: var(--color-accent-200); border-color: var(--color-accent-700); }
+
+.ed-file { display: block; }
+
+.ed-swatches {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 2px;
+}
+
+.ed-swatch {
+  aspect-ratio: 1;
+  border: 2px solid var(--color-divider);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  padding: 0;
+}
+.ed-swatch:hover { border-color: var(--color-accent); }
+
+.ed-note {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--color-neutral-600);
+  margin: var(--space-2) 0 0;
+}
+
+/* ---------- scène ---------- */
+
+/**
+ * La scène.
+ *
+ * Le retrait est généreux et symétrique : un canevas collé aux bords se lit
+ * mal, et les poignées de sélection des objets de bord deviennent difficiles
+ * à attraper. `min-height: 0` est indispensable — sans lui, l'enfant d'un
+ * conteneur flex refuse de rétrécir et le bas du canevas sort de l'écran.
+ */
+.ed-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  padding: var(--space-8) var(--space-8) var(--space-6);
+  background: var(--color-neutral-200);
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+}
+
+/**
+ * Le canevas est instancié à sa taille réelle (1080) ; seul l'affichage est
+ * réduit. Le cadre suit le ratio du format et se borne aux deux dimensions —
+ * la hauteur autant que la largeur, sinon un format portrait ou story déborde
+ * verticalement au lieu de se réduire.
+ */
+.ed-frame {
+  position: relative;
+  /* Retrait effectif autour du canevas, en plus du padding de la scène. */
+  max-width: min(100%, 900px);
+  max-height: 100%;
+  /* Sans flex: 0, le cadre s'étirerait à la hauteur de la scène. */
+  flex: 0 1 auto;
+  background: var(--color-bg);
+  box-shadow: var(--shadow-lg);
+}
+
+.ed-frame canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+/* Le canevas supérieur de Fabric (poignées) doit se réduire avec le reste. */
+.ed-frame .canvas-container {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.ed-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--color-surface);
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--color-neutral-700);
+}
+
+.ed-dims {
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--color-neutral-600);
+  margin: 0;
+}
+
+/* ---------- panneau de conformité ---------- */
+
+.cp {
+  display: flex;
+  flex-direction: column;
+  border-left: 2px solid var(--color-divider);
+  overflow-y: auto;
+}
+
+.cp-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-4);
+  border-bottom: 2px solid var(--color-divider);
+}
+
+.cp-kicker {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--color-neutral-600);
+}
+
+.cp-verdict {
+  font-family: var(--font-heading);
+  font-weight: var(--font-heading-weight);
+  font-size: 20px;
+  letter-spacing: -0.02em;
+}
+
+.cp-ok .cp-verdict { color: var(--color-text); }
+.cp-warn .cp-verdict { color: var(--color-accent-700); }
+.cp-bad .cp-verdict { color: var(--color-accent-700); }
+
+/* Le verdict ne repose pas sur la seule couleur : un filet le double. */
+.cp-bad { border-left: var(--space-1) solid var(--color-accent); }
+.cp-warn { border-left: var(--space-1) solid var(--color-accent-300); }
+
+.cp-count {
+  font-size: 11px;
+  color: var(--color-neutral-600);
+}
+
+.cp-empty,
+.cp-note {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-neutral-700);
+  padding: var(--space-4);
+  margin: 0;
+}
+
+.cp-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.cp-row {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-2);
+  border-bottom: 2px solid var(--color-divider);
+}
+
+.cp-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+  padding: var(--space-3) var(--space-4);
+  background: transparent;
+  border: none;
+  font-family: var(--font-body);
+  cursor: pointer;
+}
+.cp-main:disabled { cursor: default; }
+.cp-main:not(:disabled):hover { background: var(--color-accent-100); }
+
+.cp-rule {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--color-neutral-600);
+}
+
+.cp-error .cp-rule { color: var(--color-accent-700); }
+
+.cp-message {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--color-text);
+}
+
+.cp-hint {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--color-neutral-700);
+}
+
+.cp-fix {
+  align-self: center;
+  margin-right: var(--space-3);
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: left;
+  padding: var(--space-1) var(--space-2);
+  background: transparent;
+  color: var(--color-accent-700);
+  border: 2px solid var(--color-accent);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.cp-fix:hover { background: var(--color-accent); color: var(--color-bg); }
+
+/* ---------- focus clavier ---------- */
+
+.ed button:focus-visible,
+.ed select:focus-visible,
+.ed label:focus-within,
+.cp button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 1100px) {
+  .ed-body { grid-template-columns: 160px 1fr 260px; }
+}
+
+/* ---------- titre et retours de la barre ---------- */
+
+.ed-title {
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+  padding: var(--space-2) var(--space-3);
+  min-width: 180px;
+  background: transparent;
+  color: var(--color-text);
+  border: 2px solid transparent;
+  border-radius: var(--radius-md);
+}
+.ed-title:hover { border-color: var(--color-divider); }
+.ed-title:focus { border-color: var(--color-accent); outline: none; }
+
+.ed-notice {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  padding: var(--space-1) var(--space-2);
+}
+.ed-notice-ok { color: var(--color-neutral-800); background: var(--color-neutral-200); }
+.ed-notice-bad { color: var(--color-accent-900); background: var(--color-accent-200); }
+
+/* Bouton secondaire : le contour porte, l'accent reste au bouton principal. */
+.ed-btn-ghost {
+  background: transparent;
+  color: var(--color-text);
+  border: 2px solid var(--color-divider);
+}
+.ed-btn-ghost:hover:not(:disabled) {
+  background: var(--color-accent-100);
+  border-color: var(--color-accent);
+}
+.ed-btn-ghost:active:not(:disabled) { background: var(--color-accent-200); }
+
+
+/* Outil de tracé actif — le bouton reste allumé pendant le geste. */
+.ed-tool-active {
+  background: var(--color-accent);
+  color: var(--color-bg);
+  border-color: var(--color-accent);
+}
+.ed-tool-active:hover {
+  background: var(--color-accent-600);
+  border-color: var(--color-accent-600);
+}

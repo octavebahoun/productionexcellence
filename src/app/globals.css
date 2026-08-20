@@ -1,0 +1,39 @@
+/* Le design system embarqué : tokens et couche composants. */
+@import "../../ds/styles.css";
+@import "./studio.css";
+
+/**
+ * next/font auto-héberge Archivo sous un nom généré et expose --font-archivo.
+ * On redirige les tokens de police du système vers cette variable : l'interface
+ * et le canevas Fabric rendent alors avec la même fonte, sans requête externe.
+ *
+ * Le repli garde « Archivo » en tête pour que le rendu Fabric — qui résout la
+ * police par son nom CSS — reste correct.
+ */
+:root {
+  --font-heading: var(--font-archivo), "Archivo", system-ui, sans-serif;
+  --font-body: var(--font-archivo), "Archivo", system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-body);
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: var(--color-accent-200);
+  color: var(--color-accent-900);
+}
