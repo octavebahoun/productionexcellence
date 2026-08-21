@@ -13,13 +13,16 @@
     "db:push": "drizzle-kit push",
     "ds:check": "node scripts/check-ds-drift.mjs",
     "test:templates": "node --experimental-strip-types scripts/test-templates.mjs",
-    "test": "pnpm test:contracts && pnpm test:templates && pnpm test:roundtrip && pnpm test:guards && pnpm test:fabric",
+    "test": "pnpm test:contracts && pnpm test:templates && pnpm test:roundtrip && pnpm test:guards && pnpm test:fabric && pnpm test:history && pnpm test:collage",
     "test:roundtrip": "node --experimental-strip-types scripts/test-roundtrip.mjs",
     "test:guards": "node --experimental-strip-types scripts/test-guards.mjs",
     "test:fabric": "node --experimental-strip-types scripts/test-fabric-real.mjs",
     "typecheck": "tsc --noEmit",
     "doctor": "node scripts/doctor.mjs",
-    "test:db": "node --experimental-strip-types scripts/test-persistence.mjs"
+    "test:db": "node --experimental-strip-types scripts/test-persistence.mjs",
+    "test:history": "node --experimental-strip-types scripts/test-history.mjs",
+    "test:collage": "node --experimental-strip-types scripts/test-collage.mjs",
+    "test:ai": "node --experimental-strip-types scripts/test-copywriter.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1115.0",

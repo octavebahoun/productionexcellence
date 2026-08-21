@@ -1,6 +1,6 @@
 "use client";
 
-import type { Canvas, FabricObject as FabricNativeObject } from "fabric";
+import type { Canvas, FabricObject as FabricNativeObject, StaticCanvas } from "fabric";
 import type { CanvasDocument, FormatId } from "@/lib/validation/contracts";
 import { FORMATS } from "@/lib/validation/contracts";
 import { ROLES } from "@/lib/ds/tokens.generated";
@@ -37,7 +37,7 @@ export interface StudioCanvas {
 export async function createCanvas(
   el: HTMLCanvasElement,
   format: FormatId,
-  opts: { onChange?: () => void } = {}
+  opts: { onChange?: () => void; onSelection?: () => void } = {}
 ): Promise<StudioCanvas> {
   const fabric = await loadFabric();
   const spec = FORMATS[format];
@@ -68,7 +68,15 @@ export async function createCanvas(
 
   // Poignées de sélection à la marque : carrées, accent, 2px.
   // ownDefaults est muté globalement par Fabric ; on l'étend sans le remplacer.
+  //
+  // originX/originY : Fabric 7 centre les objets sur left/top par défaut,
+  // là où Fabric 5 et 6 les ancraient en haut à gauche. Tout le studio — les
+  // templates, la grille d'espacement, le calage — raisonne en coin haut-gauche.
+  // On rétablit donc cette convention globalement plutôt que de la répéter
+  // sur chaque objet créé.
   Object.assign(fabric.FabricObject.ownDefaults, {
+    originX: "left",
+    originY: "top",
     borderColor: ROLES.accent,
     cornerColor: ROLES.accent,
     cornerStrokeColor: ROLES.accent,
@@ -90,6 +98,17 @@ export async function createCanvas(
     }
   }
 
+  if (opts.onSelection) {
+    const notify = opts.onSelection;
+    for (const evt of [
+      "selection:created",
+      "selection:updated",
+      "selection:cleared",
+    ] as const) {
+      canvas.on(evt, notify);
+    }
+  }
+
   claimed.__fabricStudio = canvas;
 
   return {
@@ -100,6 +119,64 @@ export async function createCanvas(
       if (claimed.__fabricStudio === canvas) delete claimed.__fabricStudio;
       await canvas.dispose();
     },
+  };
+}
+
+/**
+ * Rend un document dans un canevas non interactif.
+ *
+ * Un aperçu n'a pas besoin de sélection, de poignées ni d'événements : on
+ * utilise `StaticCanvas`, bien plus léger, et on le dimensionne à la taille
+ * d'affichage voulue via le zoom plutôt qu'en redimensionnant les objets.
+ *
+ * Retourne une fonction de démontage — sans elle, changer d'aperçu laisserait
+ * des canevas orphelins accrochés au DOM.
+ */
+export async function renderPreview(
+  el: HTMLCanvasElement,
+  doc: CanvasDocument,
+  format: FormatId,
+  displayWidth: number
+): Promise<() => Promise<void>> {
+  const fabric = await loadFabric();
+  const spec = FORMATS[format];
+  const scale = displayWidth / spec.width;
+
+  // Même garde que loadDocument : une image sans source casse le rendu.
+  const safe: CanvasDocument = {
+    ...doc,
+    objects: doc.objects.filter(
+      (o) => !(/^image$/i.test(o.type) && !String(o.src ?? "").trim())
+    ),
+  };
+
+  const claimed = el as HTMLCanvasElement & { __fabricPreview?: StaticCanvas };
+  if (claimed.__fabricPreview) {
+    try {
+      await claimed.__fabricPreview.dispose();
+    } catch {
+      /* déjà en cours de destruction */
+    }
+    delete claimed.__fabricPreview;
+  }
+
+  const canvas = new fabric.StaticCanvas(el, {
+    width: Math.round(spec.width * scale),
+    height: Math.round(spec.height * scale),
+    backgroundColor: (safe.background as string) ?? ROLES.bg,
+    renderOnAddRemove: false,
+  });
+  claimed.__fabricPreview = canvas;
+
+  await canvas.loadFromJSON(safe);
+  if (typeof safe.background === "string") canvas.backgroundColor = safe.background;
+  // Le zoom réduit l'ensemble sans toucher aux coordonnées des objets.
+  canvas.setZoom(scale);
+  canvas.renderAll();
+
+  return async () => {
+    if (claimed.__fabricPreview === canvas) delete claimed.__fabricPreview;
+    await canvas.dispose();
   };
 }
 
@@ -119,7 +196,16 @@ export function toDocument(canvas: Canvas): CanvasDocument {
 }
 
 export async function loadDocument(canvas: Canvas, doc: CanvasDocument): Promise<void> {
-  await canvas.loadFromJSON(doc);
+  // Une image sans source produit un élément de dimension zéro, et Fabric
+  // échoue au rendu (« drawImage : width or height of 0 »). On les écarte
+  // plutôt que de laisser le canevas planter.
+  const safe: CanvasDocument = {
+    ...doc,
+    objects: doc.objects.filter(
+      (o) => !(/^image$/i.test(o.type) && !String(o.src ?? "").trim())
+    ),
+  };
+  await canvas.loadFromJSON(safe);
   if (typeof doc.background === "string") canvas.backgroundColor = doc.background;
   canvas.requestRenderAll();
 }
@@ -409,6 +495,36 @@ export function removeActive(canvas: Canvas): void {
   canvas.requestRenderAll();
 }
 
+/**
+ * Duplique la sélection.
+ *
+ * `clone()` est asynchrone en Fabric 7 : une image doit recharger sa source
+ * avant que la copie soit utilisable. Le décalage évite que la copie se
+ * confonde avec l'original.
+ */
+export async function duplicateActive(canvas: Canvas, offset = 24): Promise<void> {
+  const active = canvas.getActiveObject();
+  if (!active) return;
+
+  const copy = await active.clone();
+  copy.set({
+    left: (active.left ?? 0) + offset,
+    top: (active.top ?? 0) + offset,
+  });
+
+  // Une sélection multiple se clone en groupe temporaire : on le dissout
+  // pour que chaque objet reste manipulable séparément.
+  if (copy.type === "activeselection" || copy.type === "ActiveSelection") {
+    const group = copy as unknown as { forEachObject?: (fn: (o: FabricNativeObject) => void) => void };
+    group.forEachObject?.((o) => canvas.add(o));
+  } else {
+    canvas.add(copy);
+  }
+
+  canvas.setActiveObject(copy);
+  canvas.requestRenderAll();
+}
+
 export function moveActive(canvas: Canvas, dir: "front" | "back"): void {
   const obj = canvas.getActiveObject();
   if (!obj) return;
@@ -491,4 +607,30 @@ export async function exportBlob(canvas: Canvas, format: FormatId): Promise<Blob
   const dataUrl = exportPNG(canvas, format);
   const res = await fetch(dataUrl);
   return res.blob();
+}
+
+/**
+ * Miniature pour la bibliothèque.
+ *
+ * En JPEG plutôt qu'en PNG : une vignette de 480px pèse ~30 Ko contre ~300 Ko,
+ * et la bibliothèque en charge des dizaines. La qualité importe peu à cette
+ * taille, le volume oui.
+ *
+ * Renvoie null si le canevas est contaminé par une image sans CORS — une
+ * miniature manquante ne doit pas empêcher d'enregistrer.
+ */
+export function exportThumbnail(canvas: Canvas, format: FormatId, maxEdge = 480): string | null {
+  const spec = FORMATS[format];
+  const internalWidth = canvas.getWidth() || spec.width;
+  const scale = maxEdge / Math.max(spec.width, spec.height);
+
+  try {
+    return canvas.toDataURL({
+      format: "jpeg",
+      quality: 0.72,
+      multiplier: (spec.width / internalWidth) * scale,
+    });
+  } catch {
+    return null;
+  }
 }

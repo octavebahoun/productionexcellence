@@ -72,12 +72,30 @@
 
 /* ---------- corps ---------- */
 
+/**
+ * Trois colonnes, dont deux repliables.
+ *
+ * Un format story (1080×1920) n'a aucune chance de tenir à l'écran avec les
+ * deux panneaux ouverts : les replier rend toute la largeur au canevas.
+ */
 .ed-body {
   display: grid;
-  grid-template-columns: 200px 1fr 320px;
+  grid-template-columns: 200px minmax(0, 1fr) 320px;
   flex: 1;
   min-height: 0;
+  transition: grid-template-columns 160ms ease;
 }
+
+.ed-tools-closed { grid-template-columns: 0 minmax(0, 1fr) 320px; }
+.ed-panel-closed { grid-template-columns: 200px minmax(0, 1fr) 0; }
+.ed-tools-closed.ed-panel-closed { grid-template-columns: 0 minmax(0, 1fr) 0; }
+
+.ed-panel {
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+}
+.ed-panel[hidden] { display: none; }
 
 /* ---------- outils ---------- */
 
@@ -152,16 +170,31 @@
  * conteneur flex refuse de rétrécir et le bas du canevas sort de l'écran.
  */
 .ed-stage {
+  position: relative;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-4);
-  padding: var(--space-8) var(--space-8) var(--space-6);
+  gap: var(--space-3);
+  padding: var(--space-6) var(--space-8) var(--space-3);
   background: var(--color-neutral-200);
   min-height: 0;
   min-width: 0;
+  overflow: hidden;
+}
+
+/**
+ * La zone de défilement.
+ *
+ * En mode « ajusté » le canevas se réduit pour tenir ; en zoom manuel il
+ * peut dépasser, et c'est ce conteneur qui défile — pas la page entière.
+ */
+.ed-scroll {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   overflow: auto;
+  padding: var(--space-2);
 }
 
 /**
@@ -344,10 +377,6 @@
   outline-offset: 2px;
 }
 
-@media (max-width: 1100px) {
-  .ed-body { grid-template-columns: 160px 1fr 260px; }
-}
-
 /* ---------- titre et retours de la barre ---------- */
 
 .ed-title {
@@ -396,4 +425,490 @@
 .ed-tool-active:hover {
   background: var(--color-accent-600);
   border-color: var(--color-accent-600);
+}
+
+
+/* ---------- poignées de repli ---------- */
+
+/**
+ * Les poignées vivent sur la scène, aux bords : elles restent atteignables
+ * même quand le panneau qu'elles commandent est replié à zéro.
+ */
+.ed-handle {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 2;
+  width: 22px;
+  height: 64px;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-body);
+  font-size: 15px;
+  font-weight: 800;
+  background: var(--color-bg);
+  color: var(--color-text);
+  border: 2px solid var(--color-divider);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  padding: 0;
+}
+.ed-handle:hover { background: var(--color-accent-100); border-color: var(--color-accent); }
+
+.ed-handle-left { left: 0; border-left: none; }
+.ed-handle-right { right: 0; border-right: none; }
+
+/* Panneau replié sur un visuel non conforme : la pastille le signale. */
+.ed-handle-dot {
+  position: absolute;
+  top: 6px;
+  right: 4px;
+  width: 8px;
+  height: 8px;
+  background: var(--color-accent);
+}
+
+/* ---------- barre de zoom ---------- */
+
+.ed-zoom {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+  padding-top: var(--space-1);
+}
+
+.ed-zoom-btn {
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-align: left;
+  padding: var(--space-1) var(--space-2);
+  background: transparent;
+  color: var(--color-neutral-700);
+  border: 2px solid var(--color-divider);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+.ed-zoom-btn:hover { border-color: var(--color-accent); color: var(--color-text); }
+
+.ed-zoom-on {
+  background: var(--color-text);
+  color: var(--color-bg);
+  border-color: var(--color-text);
+}
+
+@media (max-width: 1100px) {
+  .ed-body { grid-template-columns: 160px minmax(0, 1fr) 260px; }
+  .ed-tools-closed { grid-template-columns: 0 minmax(0, 1fr) 260px; }
+  .ed-panel-closed { grid-template-columns: 160px minmax(0, 1fr) 0; }
+  .ed-tools-closed.ed-panel-closed { grid-template-columns: 0 minmax(0, 1fr) 0; }
+}
+
+/* ---------- bibliothèque ---------- */
+
+/**
+ * Plein écran plutôt qu'un panneau : les vignettes ont besoin de place, et
+ * consulter sa bibliothèque est une tâche à part entière, pas un coup d'œil.
+ */
+.lib {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-bg);
+  overflow-y: auto;
+}
+
+.lib-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-6);
+  border-bottom: 2px solid var(--color-divider);
+  position: sticky;
+  top: 0;
+  background: var(--color-bg);
+  z-index: 1;
+}
+
+.lib-kicker {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--color-neutral-600);
+}
+
+.lib-title {
+  font-family: var(--font-heading);
+  font-weight: var(--font-heading-weight);
+  font-size: 22px;
+  letter-spacing: -0.02em;
+}
+
+.lib-empty,
+.lib-error {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-neutral-700);
+  padding: var(--space-8) var(--space-6);
+  margin: 0;
+  max-width: 52ch;
+}
+
+.lib-error { color: var(--color-accent-900); background: var(--color-accent-100); }
+
+.lib-grid {
+  list-style: none;
+  margin: 0;
+  padding: var(--space-6);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: var(--space-6);
+}
+
+.lib-card {
+  display: flex;
+  flex-direction: column;
+  border: 2px solid var(--color-divider);
+  background: var(--color-bg);
+}
+.lib-card:hover { border-color: var(--color-accent); }
+
+/* Le visuel ouvert dans l'éditeur se repère au premier coup d'œil. */
+.lib-card-current { border-color: var(--color-text); }
+
+.lib-open {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+  font-family: var(--font-body);
+}
+
+.lib-thumb {
+  display: block;
+  width: 100%;
+  background: var(--color-neutral-200);
+  border-bottom: 2px solid var(--color-divider);
+  overflow: hidden;
+  position: relative;
+}
+
+.lib-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.lib-thumb-none {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--color-neutral-600);
+}
+
+.lib-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-3) var(--space-4);
+}
+
+.lib-name {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--color-text);
+}
+
+.lib-sub {
+  font-size: 11px;
+  color: var(--color-neutral-600);
+}
+
+.lib-status {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  padding: var(--space-1) var(--space-4);
+  color: var(--color-neutral-700);
+  border-top: 2px solid var(--color-divider);
+}
+
+.lib-status-published { color: var(--color-bg); background: var(--color-text); }
+.lib-status-valid { color: var(--color-neutral-800); }
+.lib-status-draft { color: var(--color-neutral-600); }
+.lib-status-rejected { color: var(--color-accent-900); background: var(--color-accent-200); }
+
+.lib-del,
+.lib-cancel {
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: left;
+  padding: var(--space-2) var(--space-4);
+  background: transparent;
+  color: var(--color-neutral-700);
+  border: none;
+  border-top: 2px solid var(--color-divider);
+  cursor: pointer;
+}
+.lib-del:hover { background: var(--color-accent-200); color: var(--color-accent-900); }
+
+.lib-confirm { display: flex; }
+.lib-confirm .lib-del { flex: 1; background: var(--color-accent); color: var(--color-bg); }
+.lib-confirm .lib-cancel { flex: 1; }
+
+/* ---------- annuler / rétablir ---------- */
+
+.ed-undo { display: flex; gap: 2px; }
+
+.ed-icon-btn {
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  color: var(--color-text);
+  border: 2px solid var(--color-divider);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  padding: 0;
+}
+.ed-icon-btn:hover:not(:disabled) {
+  background: var(--color-accent-100);
+  border-color: var(--color-accent);
+}
+.ed-icon-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+/* ---------- propriétés du texte ---------- */
+
+.ed-select-block { width: 100%; }
+
+.ed-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: 11px;
+  color: var(--color-neutral-700);
+}
+
+.ed-input {
+  font-family: var(--font-body);
+  font-size: 12px;
+  width: 84px;
+  padding: var(--space-1) var(--space-2);
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 2px solid var(--color-divider);
+  border-radius: var(--radius-md);
+}
+.ed-input:focus { border-color: var(--color-accent); outline: none; }
+
+/* ---------- rapports et masques ---------- */
+
+.ed-ratios {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+}
+
+.ed-ratio {
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: left;
+  padding: var(--space-1) var(--space-2);
+  background: transparent;
+  color: var(--color-text);
+  border: 2px solid var(--color-divider);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+.ed-ratio:hover { background: var(--color-accent-100); border-color: var(--color-accent); }
+
+/* ---------- assistant de rédaction ---------- */
+
+.ai {
+  position: fixed;
+  inset: 0;
+  z-index: 11;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-bg);
+  overflow-y: auto;
+}
+
+/**
+ * Deux colonnes : le formulaire à gauche, l'aperçu à droite.
+ *
+ * L'aperçu reste visible pendant la saisie du brief — c'est ce qui permet de
+ * choisir un modèle en connaissance de cause plutôt que sur son seul nom.
+ */
+.ai-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-8);
+  align-items: start;
+  padding: var(--space-6);
+}
+
+.ai-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-width: 56ch;
+  width: 100%;
+}
+
+.ai-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  /* L'aperçu suit le défilement du formulaire. */
+  position: sticky;
+  top: var(--space-6);
+  max-width: 320px;
+}
+
+@media (max-width: 900px) {
+  .ai-layout { grid-template-columns: minmax(0, 1fr); }
+  .ai-preview { position: static; }
+}
+
+.ai-label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--color-neutral-600);
+}
+
+.ai-brief {
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.5;
+  padding: var(--space-3);
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 2px solid var(--color-divider);
+  border-radius: var(--radius-md);
+  resize: vertical;
+}
+.ai-brief:focus { border-color: var(--color-accent); outline: none; }
+
+.ai-run { align-self: flex-start; }
+
+.ai-error {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-accent-900);
+  background: var(--color-accent-100);
+  border-left: var(--space-1) solid var(--color-accent);
+  padding: var(--space-3);
+  margin: 0;
+}
+
+.ai-result {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  border: 2px solid var(--color-divider);
+  padding: var(--space-4);
+}
+
+.ai-fields {
+  display: grid;
+  grid-template-columns: 90px 1fr;
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+}
+
+.ai-fields dt {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--color-neutral-600);
+  padding-top: 3px;
+}
+
+.ai-fields dd {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--color-text);
+}
+
+.ai-fields .ai-strong {
+  font-family: var(--font-heading);
+  font-weight: var(--font-heading-weight);
+  font-size: 18px;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+
+.ai-actions { display: flex; gap: var(--space-2); }
+
+.ai-note {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--color-neutral-600);
+  margin: 0;
+}
+
+
+/* ---------- aperçu de modèle ---------- */
+
+.tpv {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.tpv-frame {
+  position: relative;
+  border: 2px solid var(--color-divider);
+  background: var(--color-neutral-200);
+  line-height: 0;
+}
+
+.tpv-frame canvas {
+  display: block;
+  max-width: 100%;
+}
+
+.tpv-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+  color: var(--color-neutral-600);
+  background: var(--color-surface);
+}
+
+.tpv-caption {
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--color-neutral-600);
 }

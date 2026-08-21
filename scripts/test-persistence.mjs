@@ -20,9 +20,8 @@ if (!process.env.DATABASE_URL) {
   process.exit(0);
 }
 
-const { saveDraft, publishDesign, getDesign, listVersions } = await import(
-  "../src/lib/actions/designs.ts"
-);
+const { saveDraft, publishDesign, getDesign, listVersions, listDesigns, deleteDesign, attachThumbnail } =
+  await import("../src/lib/actions/designs.ts");
 const { db, designs } = await import("../src/lib/db/index.ts");
 const { templateBySlug } = await import("../src/lib/canvas/templates.ts");
 const { eq } = await import("drizzle-orm");
@@ -112,14 +111,50 @@ try {
     "le document refusé n'a pas écrasé le précédent",
     stillPublished?.document?.objects?.length === conforming.objects.length
   );
+  console.log("\nBIBLIOTHÈQUE");
+  const list = await listDesigns();
+  const mine = list.find((d) => d.id === createdId);
+  ok("le visuel apparaît dans la liste", !!mine, mine?.title ?? "absent");
+  ok("le format est repris", mine?.format === "post-square", mine?.format ?? "?");
+  ok("le statut est repris", mine?.status === "published", mine?.status ?? "?");
+  ok(
+    "trié du plus récent au plus ancien",
+    list.length < 2 ||
+      new Date(list[0].updatedAt).getTime() >= new Date(list[1].updatedAt).getTime()
+  );
+  ok("pas encore de miniature", mine?.thumbnailUrl === null);
+
+  // Un JPEG minimal valide, suffisant pour vérifier le trajet R2 + base.
+  const jpeg =
+    "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsL" +
+    "DBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAAB" +
+    "AAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==";
+  const thumb = await attachThumbnail({ designId: createdId, dataUrl: jpeg });
+  ok("miniature attachée", thumb.ok, thumb.error ?? thumb.key ?? "");
+
+  if (thumb.ok) {
+    const after = (await listDesigns()).find((d) => d.id === createdId);
+    ok("URL de miniature servie", typeof after?.thumbnailUrl === "string", after?.thumbnailUrl ?? "");
+  }
 } catch (e) {
   console.log(`\n  ✗ exception : ${e.message}`);
   failed += 1;
 } finally {
   if (createdId) {
-    // Cascade : versions et validations partent avec le design.
-    await db().delete(designs).where(eq(designs.id, createdId));
-    console.log(`\n  (nettoyé : ${createdId})`);
+    // deleteDesign fait le ménage complet : cascade en base et miniature sur R2.
+    const removed = await deleteDesign(createdId);
+    const gone = (await listDesigns()).every((d) => d.id !== createdId);
+    console.log(
+      removed.ok && gone
+        ? `\n  ✓ supprimé et absent de la liste (${createdId})`
+        : `\n  ✗ suppression incomplète (${removed.error ?? "toujours listé"})`
+    );
+    if (!(removed.ok && gone)) {
+      failed += 1;
+      await db().delete(designs).where(eq(designs.id, createdId));
+    } else {
+      passed += 1;
+    }
   }
 }
 

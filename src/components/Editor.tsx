@@ -2,9 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Canvas } from "fabric";
-import { FORMATS, type FormatId, type Violation } from "@/lib/validation/contracts";
+import {
+  FORMATS,
+  type CanvasDocument,
+  type FormatId,
+  type Violation,
+} from "@/lib/validation/contracts";
 import { ALLOWED_COLORS, COLOR_NAMES, ROLES } from "@/lib/ds/tokens.generated";
-import { TEMPLATES, TYPO, templateBySlug } from "@/lib/canvas/templates";
+import { TYPO, templateBySlug, templatesBySection } from "@/lib/canvas/templates";
 import {
   addImage,
   addRect,
@@ -13,16 +18,31 @@ import {
   beginTextBoxTool,
   desaturateAll,
   exportPNG,
+  exportThumbnail,
   moveActive,
+  duplicateActive,
   removeActive,
   selectByPath,
   snapActive,
   straightenActive,
 } from "@/lib/canvas/engine";
+import {
+  applyMask,
+  arrangeGrid,
+  canvasFrame,
+  clearMask,
+  cropToRatio,
+  fillFrame,
+  fitFrame,
+  resetCrop,
+} from "@/lib/canvas/collage";
 import { useStudio } from "@/lib/canvas/useStudio";
-import { publishDesign, saveDraft } from "@/lib/actions/designs";
+import { attachThumbnail, getDesign, publishDesign, saveDraft } from "@/lib/actions/designs";
 import { confirmUpload, requestUpload } from "@/lib/actions/assets";
 import ConformancePanel from "./ConformancePanel";
+import Library from "./Library";
+import TextProperties from "./TextProperties";
+import CopyAssistant from "./CopyAssistant";
 
 /** Les couleurs les plus utilisées en tête de nuancier, le reste des tokens ensuite. */
 const SWATCH_ORDER: readonly string[] = [
@@ -45,10 +65,42 @@ export default function Editor() {
   const [notice, setNotice] = useState<{ kind: "ok" | "bad"; text: string } | null>(null);
   /** Outil de tracé actif ; sa valeur est la fonction qui l'interrompt. */
   const [drawing, setDrawing] = useState<null | (() => void)>(null);
+  /** Panneaux latéraux repliables — un grand format a besoin de toute la place. */
+  const [toolsOpen, setToolsOpen] = useState(true);
+  const [panelOpen, setPanelOpen] = useState(true);
+  /** null = ajusté à la fenêtre ; un nombre = zoom manuel. */
+  const [zoom, setZoom] = useState<number | null>(null);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  /** Modèle appliqué en dernier — présélectionné dans l'assistant. */
+  const [lastSlug, setLastSlug] = useState("statement-cream");
+  /**
+   * Document à charger dès que le canevas est prêt.
+   *
+   * Ouvrir un design d'un autre format remonte le canevas ; charger tout de
+   * suite viserait l'instance en cours de destruction. On dépose le document
+   * ici et un effet l'applique une fois `ready` de nouveau vrai.
+   */
+  const [pendingDocument, setPendingDocument] = useState<CanvasDocument | null>(null);
 
   const initial = useMemo(() => templateBySlug("statement-cream")?.build(), []);
-  const { elRef, canvasRef, ready, report, dirty, setDirty, load, snapshot, run, revalidate } =
-    useStudio(
+  const {
+    elRef,
+    canvasRef,
+    ready,
+    report,
+    dirty,
+    setDirty,
+    load,
+    snapshot,
+    run,
+    revalidate,
+    undo,
+    redo,
+    canUndo,
+    canRedo,
+    selectionTick,
+  } = useStudio(
     format,
     initial
   );
@@ -61,7 +113,16 @@ export default function Editor() {
     async (slug: string) => {
       const t = templateBySlug(slug);
       if (!t) return;
-      if (t.format !== format) setFormat(t.format);
+      setLastSlug(slug);
+
+      // Changer de format remonte le canevas : charger tout de suite viserait
+      // l'instance en cours de destruction. On dépose le document et l'effet
+      // de `pendingDocument` l'applique une fois le nouveau canevas prêt.
+      if (t.format !== format) {
+        setFormat(t.format);
+        setPendingDocument(t.build());
+        return;
+      }
       await load(t.build());
     },
     [format, load]
@@ -217,6 +278,14 @@ export default function Editor() {
         setDesignId(res.id);
         setDirty(false);
         setNotice({ kind: "ok", text: "Brouillon enregistré." });
+
+        // La miniature alimente la bibliothèque ; son échec ne remet pas en
+        // cause l'enregistrement, déjà acquis.
+        const canvas = canvasRef.current;
+        const thumb = canvas ? exportThumbnail(canvas, format) : null;
+        if (thumb) {
+          void attachThumbnail({ designId: res.id, dataUrl: thumb }).catch(() => {});
+        }
       } else {
         // Sans base configurée, le studio reste utilisable : on le dit sans bloquer.
         setNotice({ kind: "bad", text: res.error ?? "Enregistrement impossible." });
@@ -229,7 +298,7 @@ export default function Editor() {
     } finally {
       setBusy(null);
     }
-  }, [designId, format, snapshot, setDirty, title]);
+  }, [canvasRef, designId, format, snapshot, setDirty, title]);
 
   const onPublish = useCallback(async () => {
     const doc = snapshot();
@@ -267,6 +336,35 @@ export default function Editor() {
     }
   }, [designId, format, snapshot, setDirty, title]);
 
+  /** Ouvre un design enregistré : format d'abord, document ensuite. */
+  const openDesign = useCallback(
+    async (id: string) => {
+      setBusy("Ouverture…");
+      setNotice(null);
+      try {
+        const row = await getDesign(id);
+        if (!row) {
+          setNotice({ kind: "bad", text: "Visuel introuvable." });
+          return;
+        }
+        // Changer le format remonte le canevas ; on charge après ce cycle.
+        if (row.format !== format) setFormat(row.format);
+        setTitle(row.title);
+        setDesignId(row.id);
+        setPendingDocument(row.document);
+        setLibraryOpen(false);
+      } catch (e) {
+        setNotice({
+          kind: "bad",
+          text: e instanceof Error ? e.message : "Ouverture impossible.",
+        });
+      } finally {
+        setBusy(null);
+      }
+    },
+    [format]
+  );
+
   /** Réparation d'une violation depuis le panneau. */
   const onFix = useCallback(
     (v: Violation) =>
@@ -288,6 +386,16 @@ export default function Editor() {
       }),
     [run]
   );
+
+  // Applique le document en attente une fois le canevas monté.
+  useEffect(() => {
+    if (!ready || !pendingDocument) return;
+    const doc = pendingDocument;
+    setPendingDocument(null);
+    // Pas de message ici : ce chemin sert aussi bien à ouvrir un visuel
+    // enregistré qu'à changer de modèle, où l'annonce serait trompeuse.
+    void load(doc);
+  }, [ready, pendingDocument, load]);
 
   /**
    * Raccourcis clavier.
@@ -318,7 +426,30 @@ export default function Editor() {
         return;
       }
 
+      const meta = e.ctrlKey || e.metaKey;
+
+      // Ctrl+Z / Ctrl+Maj+Z fonctionnent même pendant une saisie : c'est ce
+      // qu'attend n'importe quel éditeur.
+      if (meta && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        void (e.shiftKey ? redo() : undo());
+        return;
+      }
+      if (meta && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        void redo();
+        return;
+      }
+
       if (typing) return;
+
+      if (meta && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        void run(async (c) => {
+          await duplicateActive(c);
+        });
+        return;
+      }
 
       if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
@@ -328,7 +459,7 @@ export default function Editor() {
 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [canvasRef, drawing, run]);
+  }, [canvasRef, drawing, redo, run, undo]);
 
   const onSelectPath = useCallback(
     (path: string) => run((canvas) => void selectByPath(canvas, path)),
@@ -339,8 +470,48 @@ export default function Editor() {
 
   return (
     <div className="ed">
+      {libraryOpen && (
+        <Library
+          onOpen={(id) => void openDesign(id)}
+          onClose={() => setLibraryOpen(false)}
+          currentId={designId}
+        />
+      )}
+
+      {assistantOpen && (
+        <CopyAssistant
+          defaultSlug={lastSlug}
+          onClose={() => setAssistantOpen(false)}
+          onApply={(doc, nextFormat, nextTitle) => {
+            setTitle(nextTitle);
+            // Un contenu rédigé ouvre un nouveau visuel : on ne l'enregistre
+            // pas par-dessus celui qui était ouvert.
+            setDesignId(undefined);
+            if (nextFormat !== format) setFormat(nextFormat);
+            setPendingDocument(doc);
+          }}
+        />
+      )}
       <header className="ed-bar">
         <span className="ed-brand">Studio</span>
+
+        <button
+          type="button"
+          className="ed-btn ed-btn-ghost"
+          onClick={() => setLibraryOpen(true)}
+          title="Ouvrir un visuel enregistré"
+        >
+          Bibliothèque
+        </button>
+
+        <button
+          type="button"
+          className="ed-btn ed-btn-ghost"
+          onClick={() => setAssistantOpen(true)}
+          title="Rédiger le contenu à partir d'un sujet"
+        >
+          Rédiger
+        </button>
 
         <select
           className="ed-select"
@@ -364,10 +535,14 @@ export default function Editor() {
           <option value="" disabled>
             Partir d&apos;un modèle…
           </option>
-          {TEMPLATES.map((t) => (
-            <option key={t.slug} value={t.slug}>
-              {t.name}
-            </option>
+          {templatesBySection().map((group) => (
+            <optgroup key={group.section} label={group.section}>
+              {group.items.map((t) => (
+                <option key={t.slug} value={t.slug}>
+                  {t.name}
+                </option>
+              ))}
+            </optgroup>
           ))}
         </select>
 
@@ -380,6 +555,29 @@ export default function Editor() {
         />
 
         <span className="ed-spacer" />
+
+        <span className="ed-undo">
+          <button
+            type="button"
+            className="ed-icon-btn"
+            onClick={() => void undo()}
+            disabled={!canUndo}
+            title="Annuler (Ctrl+Z)"
+            aria-label="Annuler"
+          >
+            ↺
+          </button>
+          <button
+            type="button"
+            className="ed-icon-btn"
+            onClick={() => void redo()}
+            disabled={!canRedo}
+            title="Rétablir (Ctrl+Maj+Z)"
+            aria-label="Rétablir"
+          >
+            ↻
+          </button>
+        </span>
 
         {notice && (
           <span className={`ed-notice ed-notice-${notice.kind}`} role="status">
@@ -419,8 +617,12 @@ export default function Editor() {
         </button>
       </header>
 
-      <div className="ed-body">
-        <nav className="ed-tools" aria-label="Outils">
+      <div
+        className={`ed-body ${toolsOpen ? "" : "ed-tools-closed"} ${
+          panelOpen ? "" : "ed-panel-closed"
+        }`}
+      >
+        <nav className="ed-tools" aria-label="Outils" hidden={!toolsOpen}>
           <span className="ed-kicker">Texte</span>
           <button
             type="button"
@@ -496,11 +698,111 @@ export default function Editor() {
           </button>
           <button
             type="button"
+            className="ed-tool"
+            onClick={() => run(async (c) => { await duplicateActive(c); })}
+          >
+            Dupliquer
+          </button>
+          <button
+            type="button"
             className="ed-tool ed-danger"
             onClick={() => run((c) => removeActive(c))}
           >
             Supprimer
           </button>
+
+          <span className="ed-kicker">Image</span>
+          <button
+            type="button"
+            className="ed-tool"
+            onClick={() => run((c) => void fillFrame(c, canvasFrame(c)))}
+            title="L'image couvre tout le canevas, le débord est recadré"
+          >
+            Remplir le cadre
+          </button>
+          <button
+            type="button"
+            className="ed-tool"
+            onClick={() => run((c) => void fitFrame(c, canvasFrame(c)))}
+            title="L'image tient entièrement, sans rognage"
+          >
+            Ajuster au cadre
+          </button>
+          <div className="ed-ratios">
+            {[
+              { label: "1:1", value: 1 },
+              { label: "4:5", value: 4 / 5 },
+              { label: "16:9", value: 16 / 9 },
+            ].map((r) => (
+              <button
+                key={r.label}
+                type="button"
+                className="ed-ratio"
+                onClick={() => run((c) => void cropToRatio(c, r.value))}
+                title={`Recadrer au rapport ${r.label}`}
+              >
+                {r.label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="ed-tool"
+            onClick={() => run((c) => void resetCrop(c))}
+          >
+            Annuler le recadrage
+          </button>
+
+          <span className="ed-kicker">Masque</span>
+          <div className="ed-ratios">
+            <button
+              type="button"
+              className="ed-ratio"
+              onClick={() => run(async (c) => { await applyMask(c, "circle"); })}
+              title="Masque circulaire"
+            >
+              Cercle
+            </button>
+            <button
+              type="button"
+              className="ed-ratio"
+              onClick={() => run(async (c) => { await applyMask(c, "square"); })}
+              title="Masque carré"
+            >
+              Carré
+            </button>
+            <button
+              type="button"
+              className="ed-ratio"
+              onClick={() => run((c) => void clearMask(c))}
+              title="Retirer le masque"
+            >
+              Aucun
+            </button>
+          </div>
+
+          <span className="ed-kicker">Collage</span>
+          <button
+            type="button"
+            className="ed-tool"
+            onClick={() => run(async (c) => { await arrangeGrid(c, { columns: 2, gutter: 8 }); })}
+            title="Disposer toutes les images en grille de deux colonnes"
+          >
+            Grille 2 colonnes
+          </button>
+          <button
+            type="button"
+            className="ed-tool"
+            onClick={() => run(async (c) => { await arrangeGrid(c, { columns: 3, gutter: 8 }); })}
+          >
+            Grille 3 colonnes
+          </button>
+
+          <TextProperties
+            canvas={canvasRef.current}
+            selectionTick={selectionTick}
+            onChange={(mutate) => void run(mutate)}
+          />
 
           <span className="ed-kicker">Couleur</span>
           <div className="ed-swatches">
@@ -522,20 +824,78 @@ export default function Editor() {
         </nav>
 
         <main className="ed-stage">
-          <div
-            className="ed-frame"
-            style={{ aspectRatio: `${spec.width} / ${spec.height}` }}
+          {/* Poignée de repli du panneau d'outils. */}
+          <button
+            type="button"
+            className="ed-handle ed-handle-left"
+            onClick={() => setToolsOpen((v) => !v)}
+            aria-expanded={toolsOpen}
+            title={toolsOpen ? "Replier les outils" : "Déplier les outils"}
           >
-            <canvas ref={elRef} />
-            {!ready && <div className="ed-loading">Chargement du canevas…</div>}
-            {busy && <div className="ed-loading">{busy}</div>}
+            {toolsOpen ? "‹" : "›"}
+          </button>
+
+          <div className="ed-scroll">
+            <div
+              className="ed-frame"
+              style={
+                zoom === null
+                  ? { aspectRatio: `${spec.width} / ${spec.height}` }
+                  : {
+                      aspectRatio: `${spec.width} / ${spec.height}`,
+                      width: spec.width * zoom,
+                      maxWidth: "none",
+                      maxHeight: "none",
+                      flex: "0 0 auto",
+                    }
+              }
+            >
+              <canvas ref={elRef} />
+              {!ready && <div className="ed-loading">Chargement du canevas…</div>}
+              {busy && <div className="ed-loading">{busy}</div>}
+            </div>
           </div>
-          <p className="ed-dims">
-            {spec.label} — {spec.width} × {spec.height}
-          </p>
+
+          <div className="ed-zoom">
+            <span className="ed-dims">
+              {spec.label} — {spec.width} × {spec.height}
+            </span>
+            <span className="ed-spacer" />
+            <button
+              type="button"
+              className={`ed-zoom-btn ${zoom === null ? "ed-zoom-on" : ""}`}
+              onClick={() => setZoom(null)}
+              title="Ajuster à la fenêtre"
+            >
+              Ajusté
+            </button>
+            {[0.25, 0.5, 1].map((z) => (
+              <button
+                key={z}
+                type="button"
+                className={`ed-zoom-btn ${zoom === z ? "ed-zoom-on" : ""}`}
+                onClick={() => setZoom(z)}
+              >
+                {z * 100}%
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            className="ed-handle ed-handle-right"
+            onClick={() => setPanelOpen((v) => !v)}
+            aria-expanded={panelOpen}
+            title={panelOpen ? "Replier la conformité" : "Déplier la conformité"}
+          >
+            {panelOpen ? "›" : "‹"}
+            {!panelOpen && !report.valid && <span className="ed-handle-dot" />}
+          </button>
         </main>
 
-        <ConformancePanel report={report} onSelect={onSelectPath} onFix={onFix} />
+        <div className="ed-panel" hidden={!panelOpen}>
+          <ConformancePanel report={report} onSelect={onSelectPath} onFix={onFix} />
+        </div>
       </div>
     </div>
   );

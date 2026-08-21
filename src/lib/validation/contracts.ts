@@ -52,6 +52,10 @@ export interface FabricObject {
   fontWeight?: string | number;
   textAlign?: string;
   text?: string;
+  charSpacing?: number;
+  lineHeight?: number;
+  originX?: string;
+  originY?: string;
   src?: string;
   filters?: Array<Record<string, unknown>>;
   objects?: FabricObject[];
@@ -180,6 +184,8 @@ interface RuleContext {
   format: FormatId;
   canvasArea: number;
   isPoster: boolean;
+  /** Vrai pour les objets imbriqués dans un groupe. */
+  nested: boolean;
 }
 
 type Rule = (o: FabricObject, path: string, ctx: RuleContext) => Violation[];
@@ -331,7 +337,10 @@ const ruleAccentText: Rule = (o, path) => {
 };
 
 /** Le grid modulaire suppose des positions sur l'échelle d'espacement. */
-const ruleGrid: Rule = (o, path) => {
+const ruleGrid: Rule = (o, path, ctx) => {
+  // Idem : les positions internes d'un groupe ne sont pas sur la grille du canevas.
+  if (ctx.nested) return [];
+
   const out: Violation[] = [];
   const off = (v: number | undefined, prop: string) => {
     if (v == null) return;
@@ -369,6 +378,120 @@ const ruleRotation: Rule = (o, path) => {
   return [];
 };
 
+/**
+ * Hauteur estimée d'un texte.
+ *
+ * Fabric ne renseigne `height` sur un Textbox qu'une fois le texte mesuré sur
+ * un canevas monté ; un document sérialisé ou fabriqué à la main ne l'a pas.
+ * On estime donc, généreusement — on cherche les débordements francs.
+ */
+function estimatedHeight(o: FabricObject): number {
+  const declared = (o.height ?? 0) * (o.scaleY ?? 1);
+  if (!isText(o)) return declared;
+
+  const size = (o.fontSize ?? 16) * (o.scaleY ?? 1);
+  const weight = Number(o.fontWeight ?? 400);
+  const advance = size * (weight >= 800 ? 0.5 : 0.54) + size * ((o.charSpacing ?? 0) / 1000);
+  const width = (o.width ?? 0) * (o.scaleX ?? 1);
+
+  const lines = String(o.text ?? "")
+    .split("\n")
+    .reduce((total, paragraph) => {
+      const perLine = Math.max(1, Math.floor(width / Math.max(1, advance)));
+      return total + Math.max(1, Math.ceil(paragraph.length / perLine));
+    }, 0);
+
+  const estimated = Math.ceil(lines * size * (o.lineHeight ?? 1.2));
+  return Math.max(declared, estimated);
+}
+
+/**
+ * « L'ancrage doit être en haut à gauche. »
+ *
+ * Fabric 7 centre les objets sur left/top par défaut, là où le studio raisonne
+ * en coin haut-gauche. Un objet centré se retrouve décalé de la moitié de sa
+ * taille — le défaut le plus visible qui soit, et pourtant invisible aux règles
+ * de couleur ou de typographie.
+ */
+const ruleOrigin: Rule = (o, path, ctx) => {
+  // Fabric recentre les enfants d'un groupe à la construction : leur origine
+  // est une donnée interne, pas une décision de mise en page.
+  if (ctx.nested) return [];
+
+  const ox = o.originX as string | undefined;
+  const oy = o.originY as string | undefined;
+  const bad: string[] = [];
+  if (ox && ox !== "left") bad.push(`originX « ${ox} »`);
+  if (oy && oy !== "top") bad.push(`originY « ${oy} »`);
+  if (bad.length === 0) return [];
+  return [
+    {
+      rule: "layout/origin",
+      severity: "error",
+      message: `Ancrage non conforme : ${bad.join(", ")} — l'objet est décalé de sa position.`,
+      path,
+      hint: "Ancrer en haut à gauche (originX « left », originY « top »).",
+    },
+  ];
+};
+
+/**
+ * « Rien ne sort du cadre. »
+ *
+ * Un texte à moitié hors de la zone d'export est perdu à la publication.
+ * La marge de tolérance absorbe l'imprécision de l'estimation typographique.
+ */
+const ruleBounds: Rule = (o, path, ctx) => {
+  // Dans un groupe, les coordonnées sont relatives au groupe et centrées sur
+  // son origine : les comparer au cadre du canevas n'a pas de sens. C'est le
+  // groupe lui-même, déjà vérifié, qui doit tenir dans le cadre.
+  if (ctx.nested) return [];
+
+  const spec = FORMATS[ctx.format];
+  const left = o.left ?? 0;
+  const top = o.top ?? 0;
+  const width = (o.width ?? 0) * (o.scaleX ?? 1);
+  const height = estimatedHeight(o);
+
+  // Un objet centré est traité par ruleOrigin ; inutile de crier deux fois.
+  if ((o.originX && o.originX !== "left") || (o.originY && o.originY !== "top")) return [];
+
+  const TOLERANCE = 8;
+  const out: Violation[] = [];
+  const label = isText(o)
+    ? `« ${String(o.text ?? "").slice(0, 24)}… »`
+    : "L'objet";
+
+  if (left < -TOLERANCE || top < -TOLERANCE) {
+    out.push({
+      rule: "layout/out-of-bounds",
+      severity: "error",
+      message: `${label} sort du cadre en haut ou à gauche (${Math.round(left)}, ${Math.round(top)}).`,
+      path,
+      hint: "Ramener l'objet dans le cadre.",
+    });
+  }
+  if (left + width > spec.width + TOLERANCE) {
+    out.push({
+      rule: "layout/out-of-bounds",
+      severity: "error",
+      message: `${label} déborde à droite (${Math.round(left + width)} > ${spec.width}).`,
+      path,
+      hint: "Réduire la largeur ou déplacer vers la gauche.",
+    });
+  }
+  if (top + height > spec.height + TOLERANCE) {
+    out.push({
+      rule: "layout/out-of-bounds",
+      severity: "error",
+      message: `${label} déborde en bas (${Math.round(top + height)} > ${spec.height}).`,
+      path,
+      hint: "Remonter l'objet ou raccourcir le texte.",
+    });
+  }
+  return out;
+};
+
 const OBJECT_RULES: Rule[] = [
   ruleColors,
   ruleRadius,
@@ -379,6 +502,8 @@ const OBJECT_RULES: Rule[] = [
   ruleAccentText,
   ruleGrid,
   ruleRotation,
+  ruleOrigin,
+  ruleBounds,
 ];
 
 /* ------------------------------------------------------------------ *
@@ -427,21 +552,21 @@ export function validateDocument(
   }
   if (bg === ROLES.accent) accentArea += canvasArea;
 
-  const walk = (objects: FabricObject[], prefix: string) => {
+  const walk = (objects: FabricObject[], prefix: string, nested: boolean) => {
     objects.forEach((o, i) => {
       const path = `${prefix}[${i}]`;
       checked += 1;
 
-      const ctx: RuleContext = { format, canvasArea, isPoster: false };
+      const ctx: RuleContext = { format, canvasArea, isPoster: false, nested };
       for (const rule of OBJECT_RULES) violations.push(...rule(o, path, ctx));
 
       if (normalizeColor(o.fill) === ROLES.accent && !isText(o)) {
         accentArea += areaOf(o);
       }
-      if (o.objects?.length) walk(o.objects, `${path}.objects`);
+      if (o.objects?.length) walk(o.objects, `${path}.objects`, true);
     });
   };
-  walk(doc.objects, "objects");
+  walk(doc.objects, "objects", false);
 
   // « Utiliser l'accent avec parcimonie » — sauf l'affiche, où le rouge porte la page.
   const ratio = canvasArea > 0 ? accentArea / canvasArea : 0;

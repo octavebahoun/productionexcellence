@@ -92,6 +92,7 @@ export const ROLES = {
   bg: "#f3f2f2",
   surface: "#eae9e9",
   ink: "#201e1d",
+  neutralDeep: "#444141",
 } as const;
 
 /** Épaisseur des filets — le système impose 2px, jamais de hairline. */
@@ -104,7 +105,7 @@ export const ACCENT_AREA_MAX = 0.35;
 export const ACCENT_TEXT_MIN_SIZE = 24;
 
 export const DS_NAMESPACE = "Modernist_modern";
-export const DS_GENERATED_AT = "2026-08-20T21:49:04.579Z";
+export const DS_GENERATED_AT = "2026-08-20T22:30:00.737Z";
 
 /** Empreinte du manifest ayant produit ce fichier.
  *  Stockée avec chaque design validé (brand_kits.fingerprint) et comparée

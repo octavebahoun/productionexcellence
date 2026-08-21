@@ -5,6 +5,7 @@ import type { Canvas } from "fabric";
 import type { CanvasDocument, FormatId, ValidationReport } from "@/lib/validation/contracts";
 import { validateDocument } from "@/lib/validation/contracts";
 import { createCanvas, loadDocument, toDocument } from "./engine";
+import { History } from "./history";
 
 const EMPTY_REPORT: ValidationReport = {
   valid: true,
@@ -31,10 +32,20 @@ export function useStudio(format: FormatId, initial?: CanvasDocument) {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** Démontage en cours ; le montage suivant l'attend avant de créer son canevas. */
   const teardownRef = useRef<Promise<void>>(Promise.resolve());
+  const historyRef = useRef<History>(new History());
 
   const [ready, setReady] = useState(false);
   const [report, setReport] = useState<ValidationReport>(EMPTY_REPORT);
   const [dirty, setDirty] = useState(false);
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
+  /** Incrémenté à chaque changement de sélection — les panneaux relisent l'objet actif. */
+  const [selectionTick, setSelectionTick] = useState(0);
+
+  const syncHistoryFlags = useCallback(() => {
+    setCanUndo(historyRef.current.canUndo);
+    setCanRedo(historyRef.current.canRedo);
+  }, []);
 
   const revalidate = useCallback(() => {
     const canvas = canvasRef.current;
@@ -43,10 +54,17 @@ export function useStudio(format: FormatId, initial?: CanvasDocument) {
   }, [format]);
 
   const scheduleRevalidate = useCallback(() => {
+    // Pendant une restauration, ce sont nos propres écritures qui parlent.
+    if (historyRef.current.isRestoring) return;
+
     setDirty(true);
     if (timerRef.current) clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(revalidate, 150);
-  }, [revalidate]);
+    timerRef.current = setTimeout(() => {
+      revalidate();
+      const canvas = canvasRef.current;
+      if (canvas && historyRef.current.record(canvas)) syncHistoryFlags();
+    }, 150);
+  }, [revalidate, syncHistoryFlags]);
 
   useEffect(() => {
     const el = elRef.current;
@@ -59,7 +77,10 @@ export function useStudio(format: FormatId, initial?: CanvasDocument) {
     const mounting = teardownRef.current.then(async () => {
       if (cancelled) return;
 
-      const studio = await createCanvas(el, format, { onChange: scheduleRevalidate });
+      const studio = await createCanvas(el, format, {
+        onChange: scheduleRevalidate,
+        onSelection: () => setSelectionTick((n) => n + 1),
+      });
 
       // Le composant a pu être démonté pendant le chargement de Fabric.
       if (cancelled) {
@@ -73,6 +94,8 @@ export function useStudio(format: FormatId, initial?: CanvasDocument) {
       if (initial) await loadDocument(studio.canvas, initial);
       if (cancelled) return;
 
+      historyRef.current.reset(studio.canvas);
+      syncHistoryFlags();
       setReport(validateDocument(toDocument(studio.canvas), format));
       setReady(true);
     });
@@ -91,7 +114,7 @@ export function useStudio(format: FormatId, initial?: CanvasDocument) {
     // `initial` n'est volontairement pas une dépendance : le remonter écraserait
     // le travail en cours. Charger un autre document passe par `load()`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [format, scheduleRevalidate]);
+  }, [format, scheduleRevalidate, syncHistoryFlags]);
 
   const load = useCallback(
     async (doc: CanvasDocument) => {
@@ -100,10 +123,14 @@ export function useStudio(format: FormatId, initial?: CanvasDocument) {
       await loadDocument(canvas, doc);
       // Le canevas a pu être démonté pendant le chargement.
       if (canvasRef.current !== canvas) return;
+      // Charger un autre document ouvre un nouvel historique : on n'annule pas
+      // par-dessus le travail précédent.
+      historyRef.current.reset(canvas);
+      syncHistoryFlags();
       setReport(validateDocument(toDocument(canvas), format));
       setDirty(false);
     },
-    [format]
+    [format, syncHistoryFlags]
   );
 
   const snapshot = useCallback((): CanvasDocument | null => {
@@ -119,10 +146,33 @@ export function useStudio(format: FormatId, initial?: CanvasDocument) {
       await fn(canvas);
       if (canvasRef.current !== canvas) return;
       revalidate();
+      // Les actions programmatiques (ajout, suppression, calage) doivent être
+      // annulables au même titre qu'un déplacement à la souris.
+      if (historyRef.current.record(canvas)) syncHistoryFlags();
       setDirty(true);
     },
-    [revalidate]
+    [revalidate, syncHistoryFlags]
   );
+
+  const undo = useCallback(async () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    if (await historyRef.current.undo(canvas)) {
+      syncHistoryFlags();
+      setReport(validateDocument(toDocument(canvas), format));
+      setDirty(true);
+    }
+  }, [format, syncHistoryFlags]);
+
+  const redo = useCallback(async () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    if (await historyRef.current.redo(canvas)) {
+      syncHistoryFlags();
+      setReport(validateDocument(toDocument(canvas), format));
+      setDirty(true);
+    }
+  }, [format, syncHistoryFlags]);
 
   return {
     elRef,
@@ -135,5 +185,10 @@ export function useStudio(format: FormatId, initial?: CanvasDocument) {
     snapshot,
     run,
     revalidate,
+    undo,
+    redo,
+    canUndo,
+    canRedo,
+    selectionTick,
   };
 }

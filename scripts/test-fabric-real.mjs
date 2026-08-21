@@ -19,6 +19,10 @@ import { register } from "node:module";
 register("./alias-hook.mjs", import.meta.url);
 
 const fabric = await import("fabric/node");
+
+// Le studio ancre tout en haut à gauche (voir engine.ts) ; Fabric 7 centre
+// par défaut. Les objets de test doivent refléter ce que le studio produit.
+Object.assign(fabric.FabricObject.ownDefaults, { originX: "left", originY: "top" });
 const { validateDocument } = await import("../src/lib/validation/contracts.ts");
 const { ROLES } = await import("../src/lib/ds/tokens.generated.ts");
 

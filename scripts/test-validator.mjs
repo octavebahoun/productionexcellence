@@ -103,6 +103,33 @@ expectRule(
   { severity: "warning" }
 );
 
+console.log("\nANCRAGE ET CADRE");
+expectRule(
+  "objet centré sur left/top",
+  doc([{ type: "textbox", originX: "center", originY: "center", text: "X", fontFamily: "Archivo", fill: "#201e1d", textAlign: "left", left: 120, top: 120, width: 400 }]),
+  "layout/origin"
+);
+expectRule(
+  "déborde à droite",
+  doc([{ type: "rect", fill: "#201e1d", width: 600, height: 200, left: 800, top: 120 }]),
+  "layout/out-of-bounds"
+);
+expectRule(
+  "déborde en bas",
+  doc([{ type: "rect", fill: "#201e1d", width: 400, height: 400, left: 120, top: 900 }]),
+  "layout/out-of-bounds"
+);
+expectRule(
+  "position négative",
+  doc([{ type: "rect", fill: "#201e1d", width: 400, height: 400, left: -80, top: 120 }]),
+  "layout/out-of-bounds"
+);
+expectRule(
+  "texte long qui sort du cadre",
+  doc([{ type: "textbox", text: "Un paragraphe interminable. ".repeat(30), fontFamily: "Archivo", fontSize: 40, fill: "#201e1d", textAlign: "left", left: 120, top: 800, width: 840 }]),
+  "layout/out-of-bounds"
+);
+
 console.log("\nPARCIMONIE DE L'ACCENT");
 expectRule(
   "accent trop étendu",

@@ -137,8 +137,20 @@ check(
 );
 // Un bloc accent 1080×400 mis à l'échelle 2 couvre tout : la parcimonie doit réagir.
 check(
+  // Depuis l'origine, pour rester dans le cadre : 540×2 = 1080 de large.
   "accent étendu par scaleX/scaleY",
-  doc([fabricRect({ fill: "#ec3013", width: 540, height: 200, scaleX: 2, scaleY: 2, rx: 0 })]),
+  doc([
+    fabricRect({
+      left: 0,
+      top: 0,
+      fill: "#ec3013",
+      width: 540,
+      height: 200,
+      scaleX: 2,
+      scaleY: 2,
+      rx: 0,
+    }),
+  ]),
   { warnings: ["color/accent-restraint"] }
 );
 

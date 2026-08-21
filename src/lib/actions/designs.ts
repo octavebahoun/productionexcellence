@@ -10,7 +10,10 @@ import {
   type FormatId,
   type ValidationReport,
 } from "@/lib/validation/contracts";
+import type { DesignStatus } from "@/lib/db/schema";
 import { DS_FINGERPRINT, DS_NAMESPACE } from "@/lib/ds/tokens.generated";
+import { buildKey, rejectUpload } from "@/lib/storage/keys";
+import { deleteObject, presignDownload, putObject } from "@/lib/storage/r2";
 
 /**
  * Écriture des designs.
@@ -202,12 +205,70 @@ async function recordValidation(designId: string, report: ValidationReport): Pro
     .values({ designId, layer: "contracts", valid: report.valid, report });
 }
 
+/**
+ * Attache une miniature à un design.
+ *
+ * Appelée après l'enregistrement, sans bloquer celui-ci : une miniature
+ * absente dégrade la bibliothèque, elle ne doit jamais faire échouer une
+ * sauvegarde. L'ancienne est supprimée pour ne pas accumuler des vignettes
+ * mortes dans le bucket.
+ */
+export async function attachThumbnail(input: {
+  designId: string;
+  dataUrl: string;
+}): Promise<{ ok: boolean; key?: string; error?: string }> {
+  const match = input.dataUrl.match(/^data:(image\/[a-z+]+);base64,(.+)$/);
+  if (!match) return { ok: false, error: "Miniature illisible" };
+
+  const [, contentType, base64] = match;
+  const body = Buffer.from(base64, "base64");
+
+  const rejection = rejectUpload(contentType, body.byteLength);
+  if (rejection) return { ok: false, error: rejection };
+
+  try {
+    const previous = await db()
+      .select({ key: designs.thumbnailKey })
+      .from(designs)
+      .where(eq(designs.id, input.designId))
+      .limit(1);
+
+    const key = buildKey("thumbnail", `${input.designId}.jpg`);
+    await putObject(key, body, contentType);
+
+    await db()
+      .update(designs)
+      .set({ thumbnailKey: key })
+      .where(eq(designs.id, input.designId));
+
+    const old = previous[0]?.key;
+    if (old && old !== key) {
+      // Le ménage est secondaire : son échec ne remet pas en cause la miniature.
+      await deleteObject(old).catch(() => {});
+    }
+
+    return { ok: true, key };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "R2 indisponible" };
+  }
+}
+
 /* ------------------------------------------------------------------ *
  * Lecture
  * ------------------------------------------------------------------ */
 
-export async function listDesigns(limit = 50) {
-  return db()
+export interface DesignSummary {
+  id: string;
+  title: string;
+  format: FormatId;
+  status: DesignStatus;
+  updatedAt: Date;
+  /** URL prête à afficher, ou null si aucune miniature n'a pu être produite. */
+  thumbnailUrl: string | null;
+}
+
+export async function listDesigns(limit = 60): Promise<DesignSummary[]> {
+  const rows = await db()
     .select({
       id: designs.id,
       title: designs.title,
@@ -219,6 +280,41 @@ export async function listDesigns(limit = 50) {
     .from(designs)
     .orderBy(desc(designs.updatedAt))
     .limit(limit);
+
+  // Les URLs sont résolues côté serveur : le client n'a pas les clés R2.
+  return Promise.all(
+    rows.map(async (r) => ({
+      id: r.id,
+      title: r.title,
+      format: r.format,
+      status: r.status,
+      updatedAt: r.updatedAt,
+      thumbnailUrl: r.thumbnailKey
+        ? await presignDownload(r.thumbnailKey).catch(() => null)
+        : null,
+    }))
+  );
+}
+
+/** Supprime un design, ses révisions, ses validations et sa miniature. */
+export async function deleteDesign(id: string): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const rows = await db()
+      .select({ key: designs.thumbnailKey })
+      .from(designs)
+      .where(eq(designs.id, id))
+      .limit(1);
+
+    // Les révisions et validations partent en cascade (voir le schéma).
+    await db().delete(designs).where(eq(designs.id, id));
+
+    const key = rows[0]?.key;
+    if (key) await deleteObject(key).catch(() => {});
+
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Suppression impossible" };
+  }
 }
 
 export async function getDesign(id: string) {

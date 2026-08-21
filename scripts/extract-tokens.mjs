@@ -96,6 +96,8 @@ const accentDeep = String(val("--color-accent-700") ?? "").toLowerCase();
 const bg = String(val("--color-bg") ?? "").toLowerCase();
 const surface = String(val("--color-surface") ?? "").toLowerCase();
 const ink = String(inkToken ?? "").toLowerCase();
+/** Gris sombre du ramp neutre — fond des emplacements photo. */
+const neutralDeep = String(val("--color-neutral-800") ?? "").toLowerCase();
 
 const banner = `/**
  * GÉNÉRÉ — NE PAS ÉDITER À LA MAIN.
@@ -133,6 +135,7 @@ export const ROLES = {
   bg: "${bg}",
   surface: "${surface}",
   ink: "${ink}",
+  neutralDeep: "${neutralDeep}",
 } as const;
 
 /** Épaisseur des filets — le système impose 2px, jamais de hairline. */
